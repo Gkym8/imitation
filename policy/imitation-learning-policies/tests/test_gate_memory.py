@@ -238,6 +238,21 @@ class GateMemoryPolicyTest(unittest.TestCase):
         self.assertGreater(sum(float(gradient.abs().sum()) for gradient in gradients), 0)
         self.assertNotIn("slot_gate_training_log_gates", policy.denoising_network.recorded_data_dict)
 
+    def test_single_gate_is_shared_and_trained_by_action_loss(self):
+        cfg = self.fixture.make_config()
+        cfg.workspace.model.denoising_network_partial.gate_type = "single"
+        policy = self.fixture.instantiate_policy(cfg)
+        losses = policy.compute_loss(self.fixture.make_batch(anchors=6))
+        self.assertNotIn("gate_selectivity", losses)
+        retriever = policy.denoising_network.memory_retriever
+        gate = retriever.slot_gate
+        self.assertEqual(gate.mlp[-1].out_features, 1)
+        scores = retriever.latest_slot_gates
+        self.assertEqual(scores.shape[-1], gate.head_num)
+        torch.testing.assert_close(scores, scores[..., :1].expand_as(scores))
+        losses["action"].backward()
+        self.assertGreater(gate.mlp[-1].weight.grad.abs().sum().item(), 0)
+
     def test_padding_does_not_advance_bank_or_apply_regularizer(self):
         policy = self.fixture.instantiate_policy(self.fixture.make_config())
         batch = self.fixture.make_batch(anchors=5)

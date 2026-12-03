@@ -17,6 +17,7 @@ perception_retrieval_layers: 2
 # State joins diffusion-step/action tokens in DiT; fused image tokens query history.
 state_as_dit_token: true
 use_conditioned_slot_gate: true
+gate_type: multi  # single shares one gate per slot across heads and skips the selectivity loss
 slot_gate_hidden_dim: 128
 slot_gate_bias_init: 0.0
 decision_memory_token_num: 16

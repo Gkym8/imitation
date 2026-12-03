@@ -178,6 +178,7 @@ class ObservationDrivenMemoryRetriever(nn.Module):
         shadow_gate_scale: float = 0.01,
         state_as_dit_token: bool = False,
         state_already_fused: bool = False,
+        gate_type: str = "multi",
     ):
         super().__init__()
         if retrieval_mode not in {"learned_queries", "perception_patches"}:
@@ -211,6 +212,7 @@ class ObservationDrivenMemoryRetriever(nn.Module):
                 feature_dim=hidden_dim,
                 head_num=head_num,
                 hidden_dim=slot_gate_hidden_dim,
+                gate_type=gate_type,
                 bias_init=slot_gate_bias_init,
                 use_state_condition=self.state_as_dit_token,
             )
@@ -714,6 +716,7 @@ class MemoryTransformer(ConditionalTransformer):
         image_patch_token_num: int = 0,
         state_as_dit_token: bool = False,
         state_query_merge: bool = False,
+        gate_type: str = "multi",
         **kwargs,
     ):
         # Old image-only checkpoints may still contain these retired settings.
@@ -824,6 +827,7 @@ class MemoryTransformer(ConditionalTransformer):
             compact_multiview_slot=compact_multiview_slot,
             use_conditioned_slot_gate=use_conditioned_slot_gate,
             slot_gate_hidden_dim=slot_gate_hidden_dim,
+            gate_type=gate_type,
             slot_gate_bias_init=slot_gate_bias_init,
             shadow_gate_scale=shadow_gate_scale,
             state_as_dit_token=state_as_dit_token,

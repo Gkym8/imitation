@@ -6,7 +6,7 @@ from torch.nn import functional as F
 
 
 class ObservationConditionedSlotGate(nn.Module):
-    """Score each history slot per head using the current observation.
+    """Score each history slot using the current observation.
 
     Only the scoring summaries are pooled. The caller retains the complete
     visual tokens for attention. All slots share the same MLP, and the output
@@ -20,6 +20,7 @@ class ObservationConditionedSlotGate(nn.Module):
         hidden_dim: int = 128,
         bias_init: float = 0.0,
         use_state_condition: bool = False,
+        gate_type: str = "multi",
     ):
         super().__init__()
         if feature_dim <= 0 or head_num <= 0 or hidden_dim <= 0:
@@ -28,6 +29,9 @@ class ObservationConditionedSlotGate(nn.Module):
             raise ValueError("slot gate bias_init must be finite")
         self.feature_dim = feature_dim
         self.head_num = head_num
+        if gate_type not in ("single", "multi"):
+            raise ValueError("gate_type must be 'single' or 'multi'")
+        self.gate_type = gate_type
         self.bias_init = float(bias_init)
         self.use_state_condition = use_state_condition
         self.slot_norm = nn.LayerNorm(feature_dim)
@@ -37,7 +41,7 @@ class ObservationConditionedSlotGate(nn.Module):
         self.mlp = nn.Sequential(
             nn.Linear((3 if use_state_condition else 2) * feature_dim, hidden_dim),
             nn.GELU(),
-            nn.Linear(hidden_dim, head_num),
+            nn.Linear(hidden_dim, 1 if gate_type == "single" else head_num),
         )
         self.reset_parameters()
 
@@ -122,4 +126,4 @@ class ObservationConditionedSlotGate(nn.Module):
         log_gate = F.logsigmoid(logits.float())
         if history_mask is not None:
             log_gate = log_gate.masked_fill(~history_mask[:, :, None], 0)
-        return log_gate
+        return log_gate.expand(-1, -1, self.head_num) if self.gate_type == "single" else log_gate

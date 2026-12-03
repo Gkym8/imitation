@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import torch
 from torch import nn
@@ -32,18 +33,38 @@ class MemoActCompressor(nn.Module):
         )
 
     def forward(self, observations: torch.Tensor) -> torch.Tensor:
+        single_group = observations.ndim == 3
+        if single_group:
+            observations = observations.unsqueeze(0)
         sources = observations + self.time_embedding.to(observations)
-        summary = self.summary_tokens.to(observations)
-        sequence = torch.cat((sources.flatten(0, 1), summary), dim=0).unsqueeze(0)
+        summary = self.summary_tokens.to(observations).expand(observations.shape[0], -1, -1)
+        sequence = torch.cat((sources.flatten(1, 2), summary), dim=1)
         for layer in self.layers:
             sequence = layer(sequence, src_mask=self.causal_mask)
-        return sequence[0, -summary.shape[0]:]
+        result = sequence[:, -summary.shape[1]:]
+        return result[0] if single_group else result
+
+
+@dataclass(kw_only=True)
+class UnmergedSummary(MemorySlot):
+    source_tokens: torch.Tensor
+
+
+def refresh_unmerged_summaries(banks: list["MemoActMemoryBank"], compressor: MemoActCompressor):
+    summaries = [
+        slot for bank in banks for slot in bank.slots[:bank.long_term_count]
+        if isinstance(slot, UnmergedSummary)
+    ]
+    if summaries:
+        latents = compressor(torch.stack([slot.source_tokens for slot in summaries]))
+        for slot, latent in zip(summaries, latents):
+            slot.latent = latent
 
 
 class MemoActMemoryBank(GateMemoryBank):
     def __init__(
         self, short_term_capacity: int, long_term_capacity: int,
-        compressor: MemoActCompressor,
+        compressor: MemoActCompressor, *, retain_summary_sources: bool = False,
     ):
         if type(short_term_capacity) is not int or short_term_capacity < compressor.source_count:
             raise ValueError("MemoAct short-term capacity must be an integer of at least 3")
@@ -53,6 +74,7 @@ class MemoActMemoryBank(GateMemoryBank):
         self.short_term_capacity = short_term_capacity
         self.long_term_capacity = long_term_capacity
         self.compressor = compressor
+        self.retain_summary_sources = retain_summary_sources
         self.long_term_count = 0
         self.pending_sources: list[MemorySlot] = []
 
@@ -80,9 +102,14 @@ class MemoActMemoryBank(GateMemoryBank):
         # Materialize at the first read so gradients reach the compressor even
         # when the write was at the end of a previous streaming chunk.
         source = self.pending_sources[0]
-        latent = self.compressor(torch.stack([slot.latent for slot in self.pending_sources]))
+        tokens = torch.stack([slot.latent for slot in self.pending_sources])
+        latent = self.compressor(tokens)
         long_term = self.slots[:self.long_term_count]
-        long_term.append(MemorySlot(source.slot_id, source.frame_index, latent))
+        if self.retain_summary_sources:
+            slot = UnmergedSummary(source.slot_id, source.frame_index, latent, source_tokens=tokens.detach())
+        else:
+            slot = MemorySlot(source.slot_id, source.frame_index, latent)
+        long_term.append(slot)
         if len(long_term) > self.long_term_capacity:
             merge_most_similar_adjacent_slots(long_term)
         self.slots[:self.long_term_count] = long_term

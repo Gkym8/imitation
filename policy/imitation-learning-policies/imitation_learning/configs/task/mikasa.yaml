@@ -5,7 +5,7 @@ defaults:
 dataset_type: mikasa
 
 visual_encoder:
-  spatial_merge_size: 16
+  spatial_merge_size: 8
 workspace:
   train_dataset:
     name: ???
@@ -15,9 +15,10 @@ workspace:
     action_keys: [action0_8d]
 
   model:
-    action_length: 10
+    action_length: 8
+    execution_chunk_length: 4
 
   trainer:
-    num_epochs: 301
+    num_epochs: 201
     checkpoint_every: 50
     val_every: 2

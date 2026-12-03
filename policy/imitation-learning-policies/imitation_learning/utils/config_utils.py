@@ -145,10 +145,12 @@ def compose_training_config(cfg: DictConfig) -> DictConfig:
     merged = cast(DictConfig, OmegaConf.merge(base_cfg, cfg))
     merged["task_yaml_name"] = selected
     memory_bank_type = OmegaConf.select(merged, "workspace.model.memory_bank_type")
-    if memory_bank_type == "fusion":
+    if memory_bank_type in {"fusion", "longDP"}:
         from baseline.Fusion.config import configure_fusion
 
         configure_fusion(merged)
+        if memory_bank_type == "longDP":
+            merged.workspace.model.memory_eviction = None
     elif memory_bank_type == "memoact":
         from baseline.MemoAct.config import configure_memoact
 

@@ -6,7 +6,9 @@ import torch
 from omegaconf import OmegaConf
 
 from baseline.MemoAct.config import configure_memoact
-from baseline.MemoAct.memory_bank import MemoActMemoryBank
+from baseline.MemoAct.memory_bank import (
+    MemoActCompressor, MemoActMemoryBank, UnmergedSummary, refresh_unmerged_summaries,
+)
 from imitation_learning.models.encoders.image_encoders import SharedModelManager
 from imitation_learning.utils.config_utils import compose_training_config
 import policy_fixture as fixture
@@ -45,6 +47,37 @@ class MemoActMemoryTest(unittest.TestCase):
         for anchor, slot in enumerate(bank.slots[2:], start=9):
             torch.testing.assert_close(slot.latent, torch.tensor([directions[anchor // 3]]))
 
+    def test_merged_summary_freezes_at_boundary_and_other_summaries_refresh_together(self):
+        compressor = MemoActCompressor(2, 8, 2)
+        banks = [MemoActMemoryBank(6, 2, compressor, retain_summary_sources=True) for _ in range(2)]
+        for bank in banks:
+            for anchor in range(13):
+                bank.append(torch.randn(2, 8), anchor * 10)
+                bank.prepare_read()
+            merged, = [slot for slot in bank.slots[:2] if not isinstance(slot, UnmergedSummary)]
+            grad, = torch.autograd.grad(merged.latent.square().mean(), compressor.summary_tokens)
+            self.assertGreater(grad.norm().item(), 0)
+            bank.detach()
+
+        with torch.no_grad():
+            compressor.summary_tokens.add_(0.1)
+        expected = {}
+        for bank in banks:
+            for slot in bank.slots[:2]:
+                if isinstance(slot, UnmergedSummary):
+                    self.assertFalse(slot.source_tokens.requires_grad)
+                    expected[id(slot)] = compressor(slot.source_tokens).detach()
+                else:
+                    expected[id(slot)] = slot.latent.clone()
+        with patch.object(compressor, "forward", wraps=compressor.forward) as call:
+            refresh_unmerged_summaries(banks, compressor)
+            call.assert_called_once()
+            self.assertEqual(call.call_args.args[0].shape, (2, 3, 2, 8))
+        for bank in banks:
+            for slot in bank.slots[:2]:
+                torch.testing.assert_close(slot.latent, expected[id(slot)])
+                self.assertEqual(slot.latent.requires_grad, isinstance(slot, UnmergedSummary))
+
     def test_train_entry_uses_six_plus_eight(self):
         launch = OmegaConf.create({
             "task_name": "rearrange_blocks",
@@ -71,7 +104,7 @@ class MemoActMemoryTest(unittest.TestCase):
         cfg.workspace.model.memory_bank_type = "memoact"
         configure_memoact(cfg)
         policy = helper.instantiate_policy(cfg)
-        batch = helper.make_batch(anchors=8)
+        batch = helper.make_batch(anchors=9)
         network = policy.denoising_network
         self.assertIsNotNone(network.memory_retriever.perception_gate)
         history_sizes = []
@@ -101,11 +134,17 @@ class MemoActMemoryTest(unittest.TestCase):
 
             policy.zero_grad(set_to_none=True)
             chunk = {key: value[:, 7:] for key, value in batch.items()}
-            chunk.update(_streaming_supervised_length=1, _streaming_reset=False, _streaming_final=True)
+            chunk.update(_streaming_supervised_length=1, _streaming_reset=False, _streaming_final=False)
             policy.compute_streaming_loss(chunk)["action"].backward()
             self.assertGreater(policy.memoact_compressor.summary_tokens.grad.norm().item(), 0)
             self.assertGreater(policy.memoact_compressor.layers[0].linear1.weight.grad.norm().item(), 0)
-            self.assertEqual(history_sizes, [0, 1, 2, 3, 4, 5, 6, 5])
+            # Anchor 8 reads the previous chunk's summary and creates no new one.
+            policy.zero_grad(set_to_none=True)
+            chunk = {key: value[:, 8:] for key, value in batch.items()}
+            chunk.update(_streaming_supervised_length=1, _streaming_reset=False, _streaming_final=True)
+            policy.compute_streaming_loss(chunk)["action"].backward()
+            self.assertGreater(policy.memoact_compressor.summary_tokens.grad.norm().item(), 0)
+            self.assertEqual(history_sizes, [0, 1, 2, 3, 4, 5, 6, 5, 6])
             self.assertIsNone(policy._streaming_training_state)
 
             history_sizes.clear()
@@ -119,6 +158,7 @@ class MemoActMemoryTest(unittest.TestCase):
                     self.assertEqual(policy.predict_action(observation)["action"].shape, (1, 16, 14))
             self.assertEqual(history_sizes, [0, 1, 2, 3, 4, 5, 6, 5])
             self.assertEqual(policy.online_memory_banks[0].long_term_count, 1)
+            self.assertNotIsInstance(policy.online_memory_banks[0].slots[0], UnmergedSummary)
             policy.reset()
             self.assertEqual(policy.online_memory_banks, {})
 

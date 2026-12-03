@@ -155,10 +155,10 @@ class RMBenchMemoryPolicy:
         )
         self._eval_episode_index = -1
         self._initialize_slot_gate_recording()
-        if memory_bank_type == "fusion":
+        if memory_bank_type in {"fusion", "longDP"}:
             capacity = policy.denoising_network.max_history_len
-            memory_config = {"memory_bank_type": "fusion", "capacity": capacity}
-            memory_description = f"memory_bank_type=fusion, capacity={capacity}, "
+            memory_config = {"memory_bank_type": memory_bank_type, "capacity": capacity}
+            memory_description = f"memory_bank_type={memory_bank_type}, capacity={capacity}, "
         elif memory_bank_type == "memoact":
             short_term = policy.memoact_short_term_capacity
             long_term = policy.memoact_long_term_capacity

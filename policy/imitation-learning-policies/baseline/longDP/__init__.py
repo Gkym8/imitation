@@ -1,0 +1,1 @@
+"""FIFO visual memory baseline."""

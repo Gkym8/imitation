@@ -37,8 +37,8 @@ class HistoryDenoisingPolicy(BaseDenoisingPolicy):
         memoact_long_term_capacity: int = 8,
         **kwargs,
     ):
-        if memory_bank_type not in {"gate", "fusion", "memoact"}:
-            raise ValueError("memory_bank_type must be 'gate', 'fusion' or 'memoact'")
+        if memory_bank_type not in {"gate", "fusion", "memoact", "longDP"}:
+            raise ValueError("memory_bank_type must be 'gate', 'fusion', 'memoact' or 'longDP'")
         self.memory_bank_type = memory_bank_type
         if memory_bank_type != "gate" and (skip_memory or memory_gate is not None):
             raise ValueError(f"{memory_bank_type} requires visual memory without memory gates")
@@ -521,7 +521,11 @@ class HistoryDenoisingPolicy(BaseDenoisingPolicy):
         return sliced
 
 
-    def _new_memory_bank(self) -> GateMemoryBank:
+    def _new_memory_bank(self, *, retain_summary_sources: bool = False) -> GateMemoryBank:
+        if self.memory_bank_type == "longDP":
+            from baseline.longDP.memory_bank import LongDPMemoryBank
+
+            return LongDPMemoryBank(self.denoising_network.max_history_len)
         if self.memory_bank_type == "fusion":
             from baseline.Fusion.memory_bank import FusionMemoryBank
 
@@ -531,7 +535,7 @@ class HistoryDenoisingPolicy(BaseDenoisingPolicy):
 
             return MemoActMemoryBank(
                 self.memoact_short_term_capacity, self.memoact_long_term_capacity,
-                self.memoact_compressor,
+                self.memoact_compressor, retain_summary_sources=retain_summary_sources,
             )
         return RedundancyGateMemoryBank(
             self.denoising_network.max_history_len,
@@ -599,7 +603,8 @@ class HistoryDenoisingPolicy(BaseDenoisingPolicy):
             for name in ("history_cross_attention_frame_logits", "history_cross_attention_slot_weights"):
                 if name not in entries:
                     entries.append(name)
-        if training and self.memory_bank_type == "gate":
+        if (training and self.memory_bank_type == "gate"
+                and self.denoising_network.memory_retriever.slot_gate.gate_type == "multi"):
             entries.append("slot_gate_training_log_gates")
         return {name: [] for name in entries}
 
@@ -751,6 +756,7 @@ class HistoryDenoisingPolicy(BaseDenoisingPolicy):
         offsets = torch.arange(batch_size, device=all_latents.device) * input_length
         memories, penalties, eligible_rows = [], [], []
         records = self._retrieval_records(training=True)
+        use_selectivity = "slot_gate_training_log_gates" in records
         uses_gate = self.memory_bank_type == "gate"
         current_keys = ("global_cond", "global_cond_mask", "local_cond", "local_cond_mask", "memory_gate_val")
         can_reproject = not (network.compact_multiview_slot or network.state_conditioned_history_slot)
@@ -769,7 +775,7 @@ class HistoryDenoisingPolicy(BaseDenoisingPolicy):
             inputs.update(self._pack_history(banks, all_latents[:, anchor]))
             memory = network.retrieve_decision_memory(inputs, record_data_dict=records)
             memories.append(memory)
-            if uses_gate:
+            if use_selectivity:
                 log_gates = records["slot_gate_training_log_gates"].pop()
                 penalty, eligible = gate_selectivity_penalty(
                     log_gates, inputs["history_active_mask"],
@@ -777,9 +783,7 @@ class HistoryDenoisingPolicy(BaseDenoisingPolicy):
                 )
                 penalties.append(penalty)
                 eligible_rows.append(eligible & valid_mask[:, anchor])
-                scores = self._current_gate_scores(banks)
-            else:
-                scores = [None] * len(banks)
+            scores = self._current_gate_scores(banks) if uses_gate else [None] * len(banks)
             for i, bank in enumerate(banks):
                 if bool(valid_mask[i, anchor]):
                     bank.append(
@@ -792,7 +796,7 @@ class HistoryDenoisingPolicy(BaseDenoisingPolicy):
                     )
         memories = torch.stack(memories, dim=1)
         gate_loss = None
-        if uses_gate:
+        if use_selectivity:
             records.pop("slot_gate_training_log_gates")
             penalties = torch.stack(penalties, dim=1)
             eligible = torch.stack(eligible_rows, dim=1)
@@ -844,11 +848,15 @@ class HistoryDenoisingPolicy(BaseDenoisingPolicy):
         if frames.shape[-1] != 1:
             raise ValueError("each anchor requires a scalar traj_idx")
         if reset:
-            banks = [self._new_memory_bank() for _ in range(batch_size)]
+            banks = [self._new_memory_bank(retain_summary_sources=not final) for _ in range(batch_size)]
         else:
             banks = self._streaming_training_state
             if banks is None or len(banks) != batch_size:
                 raise RuntimeError("missing or misaligned streaming memory banks")
+            if self.memory_bank_type == "memoact":
+                from baseline.MemoAct.memory_bank import refresh_unmerged_summaries
+
+                refresh_unmerged_summaries(banks, self.memoact_compressor)
         data_dict["_streaming_training"] = True
         projected = self.denoising_network.prepare_parallel_forward(data_dict)
         raw_state = None

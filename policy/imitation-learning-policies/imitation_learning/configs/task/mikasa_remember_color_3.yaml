@@ -7,6 +7,6 @@ workspace:
     name: RememberColor3-v0
   model:
     denoising_network_partial:
-      max_history_len: 6
-      shadow_horizon: 0
-    memory_bank_type: fusion
+      max_history_len: 8
+      shadow_horizon: 3
+    memory_bank_type: gate

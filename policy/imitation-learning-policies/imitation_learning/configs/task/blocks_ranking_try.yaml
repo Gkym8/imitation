@@ -9,7 +9,7 @@ workspace:
       batch_size: 8
   model:
     denoising_network_partial:
-      max_history_len: 16
+      max_history_len: 8
       shadow_horizon: 3
   trainer:
     num_epochs: 301
