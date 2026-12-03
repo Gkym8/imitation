@@ -13,8 +13,9 @@ workspace:
       shadow_horizon: 3
     memory_bank_type: gate
   trainer:
+    look_ahead: true
     num_epochs: 301
     checkpoint_every: 50
 
 visual_encoder:
-    spatial_merge_size: [8,4]
+    spatial_merge_size: [4,8]

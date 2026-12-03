@@ -14,6 +14,7 @@ workspace:
     memory_bank_type: gate
     
   trainer:
+    look_ahead: true
     num_epochs: 301
     checkpoint_every: 50
 

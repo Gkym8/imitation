@@ -12,6 +12,7 @@ workspace:
       max_history_len: 8
       shadow_horizon: 3
   trainer:
+    look_ahead: false
     num_epochs: 301
     checkpoint_every: 50
     streaming_chunk_length: 8

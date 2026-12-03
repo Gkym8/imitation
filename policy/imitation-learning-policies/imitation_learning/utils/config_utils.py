@@ -150,7 +150,12 @@ def compose_training_config(cfg: DictConfig) -> DictConfig:
 
         configure_fusion(merged)
         if memory_bank_type == "longDP":
-            merged.workspace.model.memory_eviction = None
+            eviction = merged.workspace.model.memory_eviction
+            if eviction is not None:
+                merged.workspace.model.memory_eviction = {
+                    "keep_first": eviction.keep_first,
+                    "keep_recent": eviction.keep_recent,
+                }
     elif memory_bank_type == "memoact":
         from baseline.MemoAct.config import configure_memoact
 

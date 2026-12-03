@@ -31,6 +31,7 @@ class PolicyTrainer(BaseTrainer):
         gate_selectivity_loss_weight: float = 0.01,
         streaming_chunk_length: int = 4,
         streaming_chunk_accumulate: int = 1,
+        look_ahead: bool = False,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -55,6 +56,9 @@ class PolicyTrainer(BaseTrainer):
                 "streaming_chunk_length must be a positive integer"
             )
         self.streaming_chunk_length = streaming_chunk_length
+        if not isinstance(look_ahead, bool):
+            raise ValueError("look_ahead must be a boolean")
+        self.look_ahead = look_ahead
         if (
             isinstance(streaming_chunk_accumulate, bool)
             or not isinstance(streaming_chunk_accumulate, int)
@@ -507,12 +511,11 @@ class PolicyTrainer(BaseTrainer):
                 for chunk_idx, (start, end, chunk_valid_num) in enumerate(
                     chunk_group
                 ):
-                    input_stop = min(end + 1, sequence_length)
+                    input_stop = min(end + 1, sequence_length) if self.look_ahead else end
                     chunk = self._slice_streaming_batch(
                         batch,
                         start,
                         input_stop,
-                        # end,
                         batch_size,
                         sequence_length,
                     )

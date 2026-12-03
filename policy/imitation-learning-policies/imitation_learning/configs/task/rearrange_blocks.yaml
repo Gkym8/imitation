@@ -12,9 +12,14 @@ workspace:
     denoising_network_partial:
       max_history_len: 8
       shadow_horizon: 3
-    memory_bank_type: gate
+    memory_bank_type: longDP
+    memory_eviction:
+      keep_first: true
+      keep_recent: 2
+      redundancy_alpha: 0.2
 
   trainer:
+    look_ahead: true
     num_epochs: 301
     checkpoint_every: 50
 

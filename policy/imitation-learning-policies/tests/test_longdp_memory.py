@@ -29,16 +29,23 @@ class LongDPMemoryTest(unittest.TestCase):
         model = cfg.workspace.model
         self.assertEqual(model.memory_bank_type, "longDP")
         self.assertEqual(model.execution_chunk_length, 10)
-        self.assertIsNone(model.memory_eviction)
+        self.assertEqual(dict(model.memory_eviction), {"keep_first": False, "keep_recent": 0})
         self.assertEqual(model.denoising_network_partial.shadow_horizon, 0)
         self.assertFalse(model.denoising_network_partial.use_conditioned_slot_gate)
         self.assertEqual(cfg.workspace.trainer.gate_selectivity_loss_weight, 0)
 
     def test_fifo_in_training_and_inference(self):
+        self.check_fifo(None)  # Older longDP checkpoints stored null.
+
+    def test_protected_fifo_in_training_and_inference(self):
+        self.check_fifo({"keep_first": True, "keep_recent": 1})
+
+    def check_fifo(self, eviction):
         helper = fixture.PolicyFixture()
         cfg = helper.make_config(merge_size=[4, 8])
         cfg.workspace.model.memory_bank_type = "longDP"
-        cfg.workspace.model.denoising_network_partial.max_history_len = 2
+        cfg.workspace.model.memory_eviction = eviction
+        cfg.workspace.model.denoising_network_partial.max_history_len = 3
         configure_fusion(cfg)
         policy = helper.instantiate_policy(cfg)
         batch = helper.make_batch(anchors=5)
@@ -50,7 +57,8 @@ class LongDPMemoryTest(unittest.TestCase):
             self.assertEqual(set(loss), {"action"})
             loss["action"].backward()
             end = start + count
-            self.assertEqual(policy.latest_training_slot_ids, ((end - 2, end - 1),))
+            oldest = 0 if eviction else end - 3
+            self.assertEqual(policy.latest_training_slot_ids, ((oldest, end - 2, end - 1),))
 
         policy.eval()
         with torch.inference_mode():
@@ -60,7 +68,9 @@ class LongDPMemoryTest(unittest.TestCase):
                 policy.predict_action(obs)
                 bank = policy.online_memory_banks[0]
                 self.assertIsInstance(bank, LongDPMemoryBank)
-                self.assertEqual([s.frame_index for s in bank.slots],
-                                 [10 * i for i in range(max(0, anchor - 1), anchor + 1)])
+                expected = list(range(max(0, anchor - 2), anchor + 1))
+                if eviction:
+                    expected[0] = 0
+                self.assertEqual([s.frame_index for s in bank.slots], [10 * i for i in expected])
         policy.reset()
         self.assertFalse(policy.online_memory_banks)

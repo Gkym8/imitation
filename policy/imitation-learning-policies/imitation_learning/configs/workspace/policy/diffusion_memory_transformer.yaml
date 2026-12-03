@@ -31,8 +31,8 @@ denoising_network_partial:
 execution_chunk_length: 10
 
 memory_eviction:
-  keep_first: true
-  keep_recent: 2
+  keep_first: ${eval:"'${workspace.model.memory_bank_type}' != 'longDP'"}
+  keep_recent: ${eval:"0 if '${workspace.model.memory_bank_type}' == 'longDP' else 2"}
   redundancy_alpha: 0.2
 
 gate_selectivity_min_std: 0.1

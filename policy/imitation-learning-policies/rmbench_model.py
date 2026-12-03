@@ -159,6 +159,9 @@ class RMBenchMemoryPolicy:
             capacity = policy.denoising_network.max_history_len
             memory_config = {"memory_bank_type": memory_bank_type, "capacity": capacity}
             memory_description = f"memory_bank_type={memory_bank_type}, capacity={capacity}, "
+            if memory_bank_type == "longDP":
+                memory_config.update(keep_first=policy.keep_first_memory, keep_recent=policy.keep_recent_memory)
+                memory_description += f"keep_first={policy.keep_first_memory}, keep_recent={policy.keep_recent_memory}, "
         elif memory_bank_type == "memoact":
             short_term = policy.memoact_short_term_capacity
             long_term = policy.memoact_long_term_capacity

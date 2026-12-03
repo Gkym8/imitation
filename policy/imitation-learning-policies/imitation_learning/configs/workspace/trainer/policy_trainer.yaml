@@ -20,4 +20,5 @@ rollout_every: 0
 gate_selectivity_loss_weight: 0.01
 critical_action_loss_weights: [0.0] 
 streaming_chunk_length: 4
+look_ahead: false  
 streaming_chunk_accumulate: 1

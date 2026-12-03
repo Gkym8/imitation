@@ -108,8 +108,8 @@ class HistoryDenoisingPolicy(BaseDenoisingPolicy):
         eviction = dict(memory_eviction or {})
         if set(eviction).difference({"keep_first", "keep_recent", "redundancy_alpha"}):
             raise ValueError("memory_eviction only accepts keep_first, keep_recent and redundancy_alpha")
-        self.keep_first_memory = eviction.get("keep_first", True)
-        self.keep_recent_memory = eviction.get("keep_recent", 2)
+        self.keep_first_memory = eviction.get("keep_first", memory_bank_type != "longDP")
+        self.keep_recent_memory = eviction.get("keep_recent", 0 if memory_bank_type == "longDP" else 2)
         # Missing in old checkpoints: preserve their original Gate-only eviction.
         self.eviction_redundancy_alpha = eviction.get("redundancy_alpha", 0.0)
         if self.memory_bank_type == "memoact":
@@ -525,7 +525,9 @@ class HistoryDenoisingPolicy(BaseDenoisingPolicy):
         if self.memory_bank_type == "longDP":
             from baseline.longDP.memory_bank import LongDPMemoryBank
 
-            return LongDPMemoryBank(self.denoising_network.max_history_len)
+            return LongDPMemoryBank(
+                self.denoising_network.max_history_len, self.keep_first_memory, self.keep_recent_memory,
+            )
         if self.memory_bank_type == "fusion":
             from baseline.Fusion.memory_bank import FusionMemoryBank
 
